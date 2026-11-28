@@ -7095,7 +7095,10 @@ function renderCartView() {
     <div style="max-width:700px;margin:0 auto">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
         <div style="font-size:14px;color:var(--text2)">${totalItems} article(s) · ${cart.length} référence(s)${groupKeys.filter(k=>k).length > 1 ? ` · ${groupKeys.filter(k=>k).length} bus différents` : ''}</div>
-        <button class="btn btn-outline btn-sm" onclick="clearCart()" style="color:var(--danger);border-color:var(--danger)">🗑️ Vider le panier</button>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-outline btn-sm" onclick="copyCartForSap()">📋 Copier pour SAP</button>
+          <button class="btn btn-outline btn-sm" onclick="clearCart()" style="color:var(--danger);border-color:var(--danger)">🗑️ Vider le panier</button>
+        </div>
       </div>
 
       <div class="card" style="margin-bottom:20px;border:2px solid var(--primary-light)">
@@ -7214,6 +7217,42 @@ function clearCart() {
   updateCartBadge();
   saveCart();
   renderCartView();
+}
+
+// Génère un bloc de texte à coller directement dans la grille SAP
+// "Sortie de marchandises" (A07 / R10) : une ligne par référence du panier,
+// colonnes séparées par des tabulations dans l'ordre exact des colonnes
+// visibles à partir de "Désignation art." — Qté en UQS, UQS (vide),
+// Magasin (toujours "K"), Centre de coût (vide), Ordre (demandé à
+// l'utilisateur), Op (toujours "0010"). Un copier-coller dans Excel ou
+// directement dans la grille SAP remplit chaque colonne correctement
+// car SAP (comme Excel) interprète les tabulations comme des sauts de
+// colonne et les retours à la ligne comme des sauts de ligne.
+function copyCartForSap() {
+  if(!cart.length) return;
+  const ordre = prompt('Numéro d\'ordre (SAP) à utiliser pour toutes les lignes :', '');
+  if(ordre === null) return; // annulé
+  const ordreTrim = ordre.trim();
+  if(!ordreTrim) { alert('Numéro d\'ordre requis.'); return; }
+
+  const lignes = cart.map(c => {
+    const a = DB.articles.find(x => x.id === c.id);
+    const sap = a ? a.sap : '';
+    return [sap, c.qty, '', 'K', '', ordreTrim, '0010'].join('\t');
+  });
+  const texte = lignes.join('\n');
+
+  function done() {
+    showNotif('📋', 'Copié pour SAP', `${cart.length} ligne(s) prête(s) à coller dans la grille SAP (à partir de la colonne "Désignation art.").`);
+  }
+
+  if(navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(texte).then(done).catch(() => {
+      prompt('Copie automatique impossible — copie ce texte manuellement (Ctrl/Cmd+A puis Ctrl/Cmd+C) :', texte);
+    });
+  } else {
+    prompt('Copie automatique non disponible — copie ce texte manuellement (Ctrl/Cmd+A puis Ctrl/Cmd+C) :', texte);
+  }
 }
 
 function sendOrder() {
