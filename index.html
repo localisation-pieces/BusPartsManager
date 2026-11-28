@@ -7077,6 +7077,12 @@ function renderCartView() {
                   style="width:100%;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;background:var(--surface);box-sizing:border-box">
                 <div id="cart-bus-${c.id}-results" class="bus-search-results-box" style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:3px;background:var(--surface);border:1.5px solid var(--border);border-radius:6px;box-shadow:var(--shadow-lg);z-index:55;max-height:200px;overflow-y:auto"></div>
               </div>
+              <div style="display:flex;gap:6px;margin-top:6px;max-width:240px">
+                <input type="text" value="${escapeHtml(c.ordre||'')}" placeholder="N° d'ordre (SAP)" onchange="cartSetOrdre('${c.id}', this.value)"
+                  style="width:50%;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;background:var(--surface);box-sizing:border-box">
+                <input type="text" value="${escapeHtml(c.prenom||'')}" placeholder="Prénom" onchange="cartSetPrenom('${c.id}', this.value)"
+                  style="width:50%;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;background:var(--surface);box-sizing:border-box">
+              </div>
             </div>
             <div style="display:flex;align-items:center;gap:12px;flex-shrink:0">
               <div class="qty-control">
@@ -7139,6 +7145,20 @@ function cartAssignBus(id, busNumero) {
   if(c) c.bus = busNumero || null;
   saveCart();
   renderCartView();
+}
+
+// Numéro d'ordre et prénom SAP saisis par article — pas besoin de re-render
+// toute la vue à chaque frappe (onchange, pas oninput), juste sauvegarder.
+function cartSetOrdre(id, value) {
+  const c = cart.find(x => x.id === id);
+  if(c) c.ordre = sanitizeInput(value).trim();
+  saveCart();
+}
+
+function cartSetPrenom(id, value) {
+  const c = cart.find(x => x.id === id);
+  if(c) c.prenom = sanitizeInput(value).trim();
+  saveCart();
 }
 
 function cartApplyDefaultBus() {
@@ -7230,15 +7250,26 @@ function clearCart() {
 // colonne et les retours à la ligne comme des sauts de ligne.
 function copyCartForSap() {
   if(!cart.length) return;
-  const ordre = prompt('Numéro d\'ordre (SAP) à utiliser pour toutes les lignes :', '');
-  if(ordre === null) return; // annulé
-  const ordreTrim = ordre.trim();
-  if(!ordreTrim) { alert('Numéro d\'ordre requis.'); return; }
+
+  // Numéro d'ordre et prénom sont maintenant saisis par article directement
+  // dans le panier (à côté du choix du bus) — on ne redemande plus rien ici,
+  // on vérifie juste que chaque article a bien les deux avant de copier.
+  const incomplets = cart.filter(c => !c.ordre || !c.prenom);
+  if(incomplets.length) {
+    const noms = incomplets.map(c => { const a = DB.articles.find(x=>x.id===c.id); return a ? a.desc : c.id; });
+    alert(`${incomplets.length} article(s) n'ont pas de numéro d'ordre et/ou de prénom renseigné : ${noms.join(', ')}. Complète ces champs sous chaque article avant de copier pour SAP.`);
+    return;
+  }
+
+  // Le champ "texte" où va le prénom est bien plus loin dans la grille :
+  // 31 tabulations après la colonne "Op..." (0010). On comble l'écart avec
+  // des cellules vides pour que le collage retombe sur la bonne colonne.
+  const colonnesVidesApresOp = new Array(30).fill('');
 
   const lignes = cart.map(c => {
     const a = DB.articles.find(x => x.id === c.id);
     const sap = a ? a.sap : '';
-    return [sap, c.qty, '', 'K', '', ordreTrim, '0010'].join('\t');
+    return [sap, c.qty, '', 'K', '', c.ordre, '0010', ...colonnesVidesApresOp, c.prenom].join('\t');
   });
   const texte = lignes.join('\n');
 
