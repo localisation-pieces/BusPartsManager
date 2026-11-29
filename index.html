@@ -7102,6 +7102,9 @@ function renderCartView() {
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
         <div style="font-size:14px;color:var(--text2)">${totalItems} article(s) · ${cart.length} référence(s)${groupKeys.filter(k=>k).length > 1 ? ` · ${groupKeys.filter(k=>k).length} bus différents` : ''}</div>
         <div style="display:flex;gap:8px">
+          <label title="Nombre de colonnes vides entre « Op... » et le champ texte du prénom (à ajuster si le prénom atterrit à côté)" style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text3)">décalage prénom
+            <input type="number" id="sap-prenom-offset" min="0" max="100" value="${getSapPrenomOffset()}" onchange="setSapPrenomOffset(this.value)" style="width:52px;font-size:12px;padding:4px 6px;border:1.5px solid var(--border);border-radius:6px;background:var(--surface)">
+          </label>
           <button class="btn btn-outline btn-sm" onclick="copyCartForSap()">📋 Copier pour SAP</button>
           <button class="btn btn-outline btn-sm" onclick="clearCart()" style="color:var(--danger);border-color:var(--danger)">🗑️ Vider le panier</button>
         </div>
@@ -7248,6 +7251,21 @@ function clearCart() {
 // directement dans la grille SAP remplit chaque colonne correctement
 // car SAP (comme Excel) interprète les tabulations comme des sauts de
 // colonne et les retours à la ligne comme des sauts de ligne.
+// Nombre de colonnes vides entre "Op..." et le champ texte du prénom.
+// Réglable depuis le panier (mémorisé sur cet appareil) pour pouvoir
+// corriger le décalage sans modifier le code.
+function getSapPrenomOffset() {
+  try {
+    const v = parseInt(localStorage.getItem('bpm_sap_prenom_offset'), 10);
+    if(!isNaN(v) && v >= 0) return v;
+  } catch(e) {}
+  return 30;
+}
+function setSapPrenomOffset(value) {
+  const v = Math.max(0, Math.min(100, parseInt(value, 10) || 0));
+  try { localStorage.setItem('bpm_sap_prenom_offset', String(v)); } catch(e) {}
+}
+
 function copyCartForSap() {
   if(!cart.length) return;
 
@@ -7264,12 +7282,12 @@ function copyCartForSap() {
   // Le champ "texte" où va le prénom est bien plus loin dans la grille :
   // 31 tabulations après la colonne "Op..." (0010). On comble l'écart avec
   // des cellules vides pour que le collage retombe sur la bonne colonne.
-  const colonnesVidesApresOp = new Array(30).fill('');
+  const colonnesVidesApresOp = new Array(getSapPrenomOffset()).fill('');
 
   const lignes = cart.map(c => {
     const a = DB.articles.find(x => x.id === c.id);
     const sap = a ? a.sap : '';
-    return [sap, c.qty, '', 'K', '', c.ordre, '0010', ...colonnesVidesApresOp, c.prenom].join('\t');
+    return [sap, c.qty, '', '2K', '', c.ordre, '0010', ...colonnesVidesApresOp, c.prenom].join('\t');
   });
   const texte = lignes.join('\n');
 
