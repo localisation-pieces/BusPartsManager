@@ -7259,7 +7259,7 @@ function getSapPrenomOffset() {
     const v = parseInt(localStorage.getItem('bpm_sap_prenom_offset'), 10);
     if(!isNaN(v) && v >= 0) return v;
   } catch(e) {}
-  return 30;
+  return 6;
 }
 function setSapPrenomOffset(value) {
   const v = Math.max(0, Math.min(100, parseInt(value, 10) || 0));
