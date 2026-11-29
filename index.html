@@ -1586,7 +1586,7 @@
       <button class="modal-close" onclick="cancelCartContext()">✕</button>
     </div>
     <div class="modal-body">
-      <p style="font-size:12px;color:var(--text3);margin:0 0 12px">Ces infos seront reprises automatiquement sur les pièces suivantes que tu mets au panier (pendant 5 minutes après la dernière mise au panier).</p>
+      <p style="font-size:12px;color:var(--text3);margin:0 0 12px">Ce popup s'affiche à chaque mise au panier. Les dernières infos saisies (moins de 5 minutes) sont pré-remplies : valide ou corrige.</p>
       <div class="form-group">
         <label>Bus</label>
         <div style="position:relative">
@@ -5573,7 +5573,8 @@ function tryLearnKeywordFromFailedSearch(article) {
 // =============================
 const CART_CTX_TTL = 5 * 60 * 1000;
 let cartCtxPending = null;   // mise au panier en attente de validation du popup
-let cartCtxSkipOnce = false; // "Ignorer" : la prochaine mise au panier passe sans infos
+let cartCtxPass = null;      // 'confirm' | 'skip' : réponse au popup, consommée par la mise au panier rejouée
+let cartCtxActive = null;    // infos à appliquer à la mise au panier en cours (null = aucune)
 
 function cartCtxKey() { return 'bpm_cart_ctx_' + (currentUser ? currentUser.id : ''); }
 function readCartContextRaw() {
@@ -5592,15 +5593,22 @@ function saveCartContext(ctx) {
 // Renvoie true si la mise au panier peut continuer tout de suite. Sinon
 // ouvre le popup et rejouera `retry` une fois les infos validées.
 function ensureCartContext(retry) {
-  if(cartCtxSkipOnce) { cartCtxSkipOnce = false; return true; }
-  if(getCartContext()) return true;
+  // Le popup s'affiche à CHAQUE mise au panier ; une fois répondu, la mise au
+  // panier est rejouée et passe ici avec cartCtxPass renseigné.
+  if(cartCtxPass) {
+    cartCtxActive = (cartCtxPass === 'confirm') ? getCartContext() : null;
+    cartCtxPass = null;
+    return true;
+  }
   cartCtxPending = retry;
   openCartContextModal();
   return false;
 }
 
 function openCartContextModal() {
-  const last = readCartContextRaw() || {};
+  // Pré-rempli avec les dernières infos seulement si elles datent de moins de
+  // 5 minutes ; au-delà, le popup s'ouvre vide.
+  const last = getCartContext() || {};
   const b = (DB.settings.busParc || []).find(x => x.numero === last.bus);
   document.getElementById('ctx-bus-value').value = last.bus || '';
   document.getElementById('ctx-bus-input').value = b ? `#${b.numero} — ${b.marque} (${b.type==='articule'?'Articulé':'Standard'})` : '';
@@ -5625,12 +5633,13 @@ function confirmCartContext() {
     prenom: sanitizeInput(document.getElementById('ctx-prenom').value).trim()
   });
   closeModal('modal-cart-context');
+  cartCtxPass = 'confirm';
   runPendingCartAdd();
 }
 
 function skipCartContext() {
   closeModal('modal-cart-context');
-  cartCtxSkipOnce = true;
+  cartCtxPass = 'skip';
   runPendingCartAdd();
 }
 
@@ -5642,7 +5651,8 @@ function cancelCartContext() {
 // Renseigne bus / OT / prénom sur les lignes qui viennent d'être ajoutées
 // (sans écraser ce qui est déjà saisi) et prolonge la fenêtre de 5 minutes.
 function applyCartContextToItems(ids) {
-  const ctx = getCartContext();
+  const ctx = cartCtxActive;
+  cartCtxActive = null;
   if(!ctx) return;
   (ids || []).forEach(id => {
     const c = cart.find(x => x.id === id);
