@@ -1063,6 +1063,7 @@
             <option value="custom">📅 Période personnalisée…</option>
           </select>
           <button class="btn btn-success btn-sm" onclick="exportJournalExcel()" style="white-space:nowrap">📥 Export Excel</button>
+          <button class="btn btn-outline btn-sm admin-only" id="journal-delete-btn" onclick="deleteSelectedJournalRows()" style="white-space:nowrap;color:var(--danger);border-color:var(--danger)" disabled>🗑️ Supprimer la sélection (0)</button>
         </div>
         <!-- Ligne 2 : plage de dates (affichée si "Période personnalisée") -->
         <div id="journal-date-range" style="display:none;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 16px;background:var(--amber-light);border:1.5px solid var(--amber);border-radius:var(--radius)">
@@ -1083,6 +1084,7 @@
           <table id="journal-table">
             <thead>
               <tr>
+                <th class="admin-only" style="width:32px"><input type="checkbox" id="journal-select-all" onchange="journalToggleAll(this.checked)" title="Tout sélectionner (résultats affichés)"></th>
                 <th>Date commande</th>
                 <th>Agent</th>
                 <th>Bus</th>
@@ -8050,7 +8052,27 @@ function renderMyOrders() {
       <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
         <button class="btn btn-sm" style="background:var(--danger-light);color:var(--danger);border:1px solid var(--danger);font-weight:600" onclick="requestCancelOrder('${o.id}')">✕ Demander l'annulation</button>
       </div>` : ''}
+      <div class="admin-only" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);text-align:right">
+        <button class="btn btn-outline btn-sm" style="color:var(--danger);border-color:var(--danger)" onclick="adminDeleteOrder('${o.id}')">🗑️ Supprimer cette commande</button>
+      </div>
     </div>`).join('');
+}
+
+// Suppression définitive d'une commande, quel que soit son statut
+// (administrateur uniquement) — sert à retirer les commandes de test. La
+// commande disparaît aussi du journal et de la liste du magasinier, car
+// toutes les vues lisent la même liste de commandes.
+function adminDeleteOrder(orderId) {
+  if(!currentUser || currentUser.role !== 'admin') return;
+  const o = DB.orders.find(x => x.id === orderId);
+  if(!o) return;
+  if(!confirm('Supprimer définitivement cette commande (' + o.items.length + ' article(s), Bus #' + (o.busNumero||'—') + ') ?\n\nElle disparaîtra aussi du journal. Cette action ne peut pas être annulée.')) return;
+  DB.orders = DB.orders.filter(x => x.id !== orderId);
+  journalSelection.delete(orderId);
+  save();
+  updateBadges();
+  renderMyOrders();
+  showNotif('🗑️', 'Commande supprimée', 'Retirée de Mes commandes et du journal');
 }
 
 function requestCancelOrder(orderId) {
@@ -12246,14 +12268,55 @@ function renderJournalStats(rows) {
   `;
 }
 
+// Sélection pour suppression (admin uniquement) — utile pour retirer les
+// commandes de test du journal.
+let journalSelection = new Set();
+let journalVisibleIds = [];
+
+function updateJournalDeleteBtn() {
+  const btn = document.getElementById('journal-delete-btn');
+  if(btn) {
+    btn.textContent = `🗑️ Supprimer la sélection (${journalSelection.size})`;
+    btn.disabled = journalSelection.size === 0;
+  }
+  const all = document.getElementById('journal-select-all');
+  if(all) all.checked = journalVisibleIds.length > 0 && journalVisibleIds.every(id => journalSelection.has(id));
+}
+
+function journalToggleRow(id, checked) {
+  if(checked) journalSelection.add(id); else journalSelection.delete(id);
+  updateJournalDeleteBtn();
+}
+
+function journalToggleAll(checked) {
+  journalVisibleIds.forEach(id => { if(checked) journalSelection.add(id); else journalSelection.delete(id); });
+  renderJournalTable(getFilteredJournalRows());
+}
+
+function deleteSelectedJournalRows() {
+  if(!currentUser || currentUser.role !== 'admin') return;
+  const ids = [...journalSelection];
+  if(!ids.length) return;
+  if(!confirm(`Supprimer définitivement ${ids.length} entrée(s) du journal ?\n\nLes commandes correspondantes seront effacées. Cette action ne peut pas être annulée.`)) return;
+  const idSet = new Set(ids);
+  DB.orders = DB.orders.filter(o => !idSet.has(o.id));
+  journalSelection.clear();
+  save();
+  updateBadges();
+  filterJournal();
+  showNotif('🗑️', 'Journal nettoyé', `${ids.length} entrée(s) supprimée(s)`);
+}
+
 function renderJournalTable(rows) {
   const tbody = document.getElementById('journal-tbody');
   const empty = document.getElementById('journal-empty');
   const table = document.getElementById('journal-table');
+  journalVisibleIds = rows.map(o => o.id);
 
   if(!rows.length) {
     table.style.display = 'none';
     empty.style.display = '';
+    updateJournalDeleteBtn();
     return;
   }
   table.style.display = '';
@@ -12280,6 +12343,7 @@ function renderJournalTable(rows) {
       : '';
 
     return `<tr>
+      <td class="admin-only"><input type="checkbox" ${journalSelection.has(o.id) ? 'checked' : ''} onchange="journalToggleRow('${o.id}', this.checked)"></td>
       <td style="font-size:12px;white-space:nowrap">${fmt(o.createdAt)}</td>
       <td><strong>${escapeHtml(o.agentName)}</strong><br><span style="font-size:11px;color:var(--text3)">#${escapeHtml(o.matricule)}</span></td>
       <td style="font-family:var(--font-mono);font-weight:700">🚌 #${escapeHtml(o.busNumero||'—')}<br><span style="font-size:11px;font-family:var(--font-body);color:var(--text3);font-weight:400">${escapeHtml(o.busMarque||'')}</span></td>
@@ -12294,6 +12358,7 @@ function renderJournalTable(rows) {
       <td>${(o.status === 'delivered' || o.status === 'prepared') ? `<button class="btn btn-outline btn-sm" onclick="${o.kitId ? `openKitBLModal('${o.id}')` : `openBLModal('${o.id}')`}">👁️ Voir</button>` : ''}</td>
     </tr>`;
   }).join('');
+  updateJournalDeleteBtn();
 }
 
 function exportJournalExcel() {
