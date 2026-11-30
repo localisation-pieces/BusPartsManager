@@ -1756,7 +1756,8 @@
       <button class="modal-close" onclick="closeModal('modal-ot')">✕</button>
     </div>
     <div id="ot-order-info" style="margin-bottom:20px"></div>
-    <div class="form-group">
+    <div id="ot-prefilled" style="display:none;margin-bottom:16px;padding:12px 14px;background:var(--success-light);border-radius:var(--radius);font-size:13px;color:var(--success)"></div>
+    <div class="form-group" id="ot-input-group">
       <label>Numéro Ordre de Travail (8 chiffres)</label>
       <div class="ot-input">
         <input type="text" id="ot-number" maxlength="8" placeholder="00000000" oninput="validateOTInput(this)">
@@ -7486,7 +7487,7 @@ function sendOrder() {
       agentId: currentUser.id,
       agentName: currentUser.name,
       matricule: currentUser.matricule,
-      items: items.map(c => ({ articleId: c.id, qty: c.qty, fromKit: c.fromKit||null })),
+      items: items.map(c => ({ articleId: c.id, qty: c.qty, fromKit: c.fromKit||null, ...(c.ordre ? { ordre: c.ordre } : {}), ...(c.prenom ? { prenom: c.prenom } : {}) })),
       kitId, kitNom,
       busNumero,
       busMarque: busInfo ? busInfo.marque : '',
@@ -7923,6 +7924,10 @@ function renderDeliveries() {
     </div>`).join('');
 }
 
+// OT déjà saisi à la mise au panier : s'il est présent (8 chiffres) sur
+// toutes les lignes de la commande, on ne le redemande pas à la livraison.
+let currentOTPrefill = null;
+
 function openOTModal(orderId) {
   currentOTOrderId = orderId;
   const o = DB.orders.find(x => x.id === orderId);
@@ -7937,8 +7942,25 @@ function openOTModal(orderId) {
       <div style="font-size:28px;font-weight:800;color:white;font-family:var(--font-mono)">🚌 #${escapeHtml(o.busNumero||'—')}</div>
       <div style="font-size:12px;color:rgba(255,255,255,0.6)">${escapeHtml(o.busMarque||'')} ${o.busType==='articule'?'(Articulé)':o.busType==='standard'?'(Standard)':''}</div>
     </div>`;
+  const isOt8 = v => /^\d{8}$/.test((v||'').trim());
+  const itemOts = (o.items||[]).map(i => (i.ordre||'').trim());
+  const distinctValid = [...new Set(itemOts.filter(isOt8))];
+  const prefillBox = document.getElementById('ot-prefilled');
+  const inputGroup = document.getElementById('ot-input-group');
   document.getElementById('ot-number').value = '';
   document.getElementById('ot-error').style.display = 'none';
+  if((o.items||[]).length && itemOts.every(isOt8)) {
+    currentOTPrefill = distinctValid.join(' / ');
+    prefillBox.innerHTML = `✅ OT déjà renseigné à la mise au panier : <strong style="font-family:var(--font-mono)">${escapeHtml(currentOTPrefill)}</strong>`;
+    prefillBox.style.display = 'block';
+    inputGroup.style.display = 'none';
+  } else {
+    currentOTPrefill = null;
+    prefillBox.style.display = 'none';
+    inputGroup.style.display = '';
+    // Un seul OT connu sur une partie des lignes : on le propose déjà rempli.
+    if(distinctValid.length === 1) document.getElementById('ot-number').value = distinctValid[0];
+  }
   openModal('modal-ot');
 }
 
@@ -7950,13 +7972,19 @@ function validateOTInput(input) {
 }
 
 function confirmDelivery() {
-  const ot = document.getElementById('ot-number').value.replace(/[^0-9]/g,'').slice(0,8);
-  document.getElementById('ot-number').value = ot;
-  if(ot.length !== 8) {
-    document.getElementById('ot-error').style.display = 'block';
-    document.getElementById('ot-number').focus();
-    return;
+  let ot;
+  if(currentOTPrefill) {
+    ot = currentOTPrefill;
+  } else {
+    ot = document.getElementById('ot-number').value.replace(/[^0-9]/g,'').slice(0,8);
+    document.getElementById('ot-number').value = ot;
+    if(ot.length !== 8) {
+      document.getElementById('ot-error').style.display = 'block';
+      document.getElementById('ot-number').focus();
+      return;
+    }
   }
+  currentOTPrefill = null;
   const o = DB.orders.find(x => x.id === currentOTOrderId);
   o.status = 'delivered';
   o.deliveredAt = Date.now();
