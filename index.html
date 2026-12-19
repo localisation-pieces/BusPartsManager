@@ -2160,6 +2160,28 @@
   </div>
 </div>
 
+<!-- Garde-fou : si les composants Firebase (chargés depuis www.gstatic.com)
+     ne peuvent pas être téléchargés — réseau d'entreprise, bloqueur de
+     contenu, pare-feu — le script principal ne démarre jamais, donc aucun
+     message d'erreur ne pouvait s'afficher et l'écran « Connexion au
+     serveur… » tournait sans fin. Ce petit script, indépendant, prévient
+     au bout de 15 secondes. -->
+<script>
+  window.__bpmModuleLoaded = false;
+  setTimeout(function() {
+    if (window.__bpmModuleLoaded) return;
+    var txt = document.getElementById('fb-boot-text');
+    var err = document.getElementById('fb-boot-error');
+    var msg = document.getElementById('fb-boot-error-msg');
+    var icon = document.getElementById('fb-boot-icon');
+    if (!err) return;
+    if (icon) icon.textContent = '⚠️';
+    if (txt) txt.style.display = 'none';
+    err.style.display = 'block';
+    if (msg) msg.textContent = "Les composants de connexion (Firebase, site www.gstatic.com) n'ont pas pu être chargés. Votre réseau, un pare-feu ou un bloqueur de contenu les bloque probablement. Essayez avec un autre réseau (4G/5G) ou un autre appareil, ou demandez à votre service informatique d'autoriser www.gstatic.com, firestore.googleapis.com et identitytoolkit.googleapis.com.";
+  }, 15000);
+</script>
+
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import {
@@ -2172,6 +2194,8 @@
     setPersistence, browserLocalPersistence, browserSessionPersistence,
     EmailAuthProvider, reauthenticateWithCredential, updatePassword, sendPasswordResetEmail
   } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+  window.__bpmModuleLoaded = true; // les imports Firebase ont réussi (voir garde-fou ci-dessus)
 
   const firebaseConfig = {
     apiKey: "AIzaSyD7LxL8v6KnJGTGm9nRlBN4tL5724WFdsQ",
@@ -7252,7 +7276,7 @@ function renderCartView() {
           <label title="Nombre de colonnes vides entre « Op... » et le champ texte du prénom (à ajuster si le prénom atterrit à côté)" style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text3)">décalage prénom
             <input type="number" id="sap-prenom-offset" min="0" max="100" value="${getSapPrenomOffset()}" onchange="setSapPrenomOffset(this.value)" style="width:52px;font-size:12px;padding:4px 6px;border:1.5px solid var(--border);border-radius:6px;background:var(--surface)">
           </label>
-          <button class="btn btn-outline btn-sm" onclick="copyCartForSap()">📋 Copier pour SAP</button>
+          <button class="btn btn-outline btn-sm" onclick="copyCartForSap()" title="Copie les lignes pour SAP puis clôture automatiquement la commande (prise en charge, préparée, livrée) et vide le panier">📋 Copier pour SAP + clôturer</button>
           <button class="btn btn-outline btn-sm" onclick="clearCart()" style="color:var(--danger);border-color:var(--danger)">🗑️ Vider le panier</button>
         </div>
       </div>
@@ -7438,17 +7462,97 @@ function copyCartForSap() {
   });
   const texte = lignes.join('\n');
 
+  // Une fois le texte copié, la commande est clôturée automatiquement :
+  // prise en charge → préparée → livrée (OT déjà connu), et le panier est vidé.
   function done() {
-    showNotif('📋', 'Copié pour SAP', `${cart.length} ligne(s) prête(s) à coller dans la grille SAP (à partir de la colonne "Désignation art.").`);
+    const nbLignes = cart.length;
+    const res = autoCompleteOrdersFromCart();
+    if(res.ok) {
+      showNotif('📋', 'Copié pour SAP — commande clôturée', `${nbLignes} ligne(s) à coller dans SAP · ${res.orders} commande(s) passée(s) en "livrée", panier vidé.`);
+    } else {
+      showNotif('📋', 'Copié pour SAP', `${nbLignes} ligne(s) à coller dans SAP. Commande NON clôturée : ${res.reason}`);
+    }
   }
 
   if(navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(texte).then(done).catch(() => {
       prompt('Copie automatique impossible — copie ce texte manuellement (Ctrl/Cmd+A puis Ctrl/Cmd+C) :', texte);
+      done();
     });
   } else {
     prompt('Copie automatique non disponible — copie ce texte manuellement (Ctrl/Cmd+A puis Ctrl/Cmd+C) :', texte);
+    done();
   }
+}
+
+// Crée directement les commandes du panier à l'état final « livrée » (une par
+// bus, comme sendOrder) et vide le panier. Équivaut à enchaîner : envoi de la
+// demande → « Je prends » → « Préparée » (BL généré) → « Saisir OT et valider
+// la sortie », avec le N° d'OT saisi à la mise au panier. Réservé au
+// personnel du magasin ; exige un bus et un OT de 8 chiffres sur chaque ligne,
+// sinon rien n'est créé (le texte SAP, lui, reste copié).
+function autoCompleteOrdersFromCart() {
+  if(!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'magasinier')) {
+    return { ok:false, reason:"réservé au personnel du magasin." };
+  }
+  if(!cart.length) return { ok:false, reason:"panier vide." };
+  const sansBus = cart.filter(c => !c.bus);
+  if(sansBus.length) return { ok:false, reason:`${sansBus.length} article(s) sans bus assigné.` };
+  const badOt = cart.filter(c => !/^\d{8}$/.test((c.ordre||'').trim()));
+  if(badOt.length) return { ok:false, reason:`${badOt.length} article(s) sans N° d'OT de 8 chiffres.` };
+
+  const busParc = DB.settings.busParc || [];
+  const groups = {};
+  cart.forEach(c => { (groups[c.bus] = groups[c.bus] || []).push(c); });
+  const now = Date.now();
+  let idx = 0;
+
+  Object.keys(groups).forEach(busNumero => {
+    const items = groups[busNumero];
+    const busInfo = busParc.find(b => b.numero === busNumero);
+    const kitIds = [...new Set(items.filter(c=>c.fromKit).map(c=>c.fromKit))];
+    const isKitOrder = kitIds.length === 1 && items.every(c=>c.fromKit === kitIds[0]);
+    const ots = [...new Set(items.map(c => c.ordre.trim()))];
+    const otNumber = ots.join(' / ');
+    const bl = 'BL' + new Date(now).getFullYear() + '-' + String(now + idx).slice(-6);
+
+    const order = {
+      id: 'ord' + (now + idx) + Math.random().toString(36).slice(2,5),
+      agentId: currentUser.id,
+      agentName: currentUser.name,
+      matricule: currentUser.matricule,
+      items: items.map(c => ({ articleId: c.id, qty: c.qty, fromKit: c.fromKit||null, ordre: c.ordre.trim(), ...(c.prenom ? { prenom: c.prenom } : {}) })),
+      kitId: isKitOrder ? kitIds[0] : null,
+      kitNom: isKitOrder ? (items.find(c=>c.fromKit)?.kitNom || '') : '',
+      busNumero,
+      busMarque: busInfo ? busInfo.marque : '',
+      busType: busInfo ? busInfo.type : '',
+      comment: '',
+      status: 'delivered',
+      createdAt: now,
+      takenBy: currentUser.id, takenByName: currentUser.name, takenAt: now,
+      preparedAt: now, preparedBy: currentUser.name, blNumero: bl,
+      deliveredAt: now, otNumber
+    };
+    DB.orders.push(order);
+
+    // Même traçabilité qu'à la validation d'une sortie (confirmDelivery).
+    items.forEach(c => {
+      const a = DB.articles.find(x => x.id === c.id);
+      if(a) logStockMovement(a.id, c.qty, `OT ${c.ordre.trim()} · ${currentUser.name}`);
+    });
+    const qtyTotal = items.reduce((s,c)=>s+c.qty,0);
+    addActivity('📤', `Sortie SAP pour le bus #${busNumero} (${qtyTotal} article(s)) — OT: ${otNumber} — ${currentUser.name}`);
+    idx++;
+  });
+
+  cart = [];
+  updateCartBadge();
+  saveCart();
+  save();
+  updateBadges();
+  renderCartView();
+  return { ok:true, orders: idx };
 }
 
 function sendOrder() {
