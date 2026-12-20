@@ -1601,7 +1601,9 @@
       </div>
       <div class="form-group">
         <label>N° d'OT (ordre SAP)</label>
-        <input type="text" id="ctx-ordre" placeholder="ex: 12345678" autocomplete="off">
+        <input type="text" id="ctx-ordre" placeholder="8 chiffres, ex: 12345678" autocomplete="off" inputmode="numeric" maxlength="8"
+          oninput="this.value=this.value.replace(/\D/g,'').slice(0,8);document.getElementById('ctx-ordre-error').style.display='none'">
+        <div id="ctx-ordre-error" style="display:none;color:var(--danger);font-size:12px;margin-top:6px">Le numéro d'OT doit comporter exactement 8 chiffres.</div>
       </div>
       <div class="form-group">
         <label>Prénom</label>
@@ -5654,9 +5656,15 @@ function runPendingCartAdd() {
 }
 
 function confirmCartContext() {
+  const ordreVal = document.getElementById('ctx-ordre').value.replace(/\D/g, '');
+  if(!/^\d{8}$/.test(ordreVal)) {
+    document.getElementById('ctx-ordre-error').style.display = 'block';
+    document.getElementById('ctx-ordre').focus();
+    return;
+  }
   saveCartContext({
     bus: document.getElementById('ctx-bus-value').value || '',
-    ordre: sanitizeInput(document.getElementById('ctx-ordre').value).trim(),
+    ordre: ordreVal,
     prenom: sanitizeInput(document.getElementById('ctx-prenom').value).trim()
   });
   closeModal('modal-cart-context');
@@ -7249,7 +7257,7 @@ function renderCartView() {
                 <div id="cart-bus-${c.id}-results" class="bus-search-results-box" style="display:none;position:absolute;top:100%;left:0;right:0;margin-top:3px;background:var(--surface);border:1.5px solid var(--border);border-radius:6px;box-shadow:var(--shadow-lg);z-index:55;max-height:200px;overflow-y:auto"></div>
               </div>
               <div style="display:flex;gap:6px;margin-top:6px;max-width:240px">
-                <input type="text" value="${escapeHtml(c.ordre||'')}" placeholder="N° d'ordre (SAP)" onchange="cartSetOrdre('${c.id}', this.value)"
+                <input type="text" value="${escapeHtml(c.ordre||'')}" placeholder="N° d'OT (8 chiffres)" inputmode="numeric" maxlength="8" oninput="this.value=this.value.replace(/\D/g,'').slice(0,8)" onchange="cartSetOrdre('${c.id}', this.value)"
                   style="width:50%;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;background:var(--surface);box-sizing:border-box">
                 <input type="text" value="${escapeHtml(c.prenom||'')}" placeholder="Prénom" onchange="cartSetPrenom('${c.id}', this.value)"
                   style="width:50%;font-size:12px;padding:5px 8px;border:1.5px solid var(--border);border-radius:6px;background:var(--surface);box-sizing:border-box">
@@ -7325,7 +7333,16 @@ function cartAssignBus(id, busNumero) {
 // toute la vue à chaque frappe (onchange, pas oninput), juste sauvegarder.
 function cartSetOrdre(id, value) {
   const c = cart.find(x => x.id === id);
-  if(c) c.ordre = sanitizeInput(value).trim();
+  if(!c) return;
+  const clean = (value || '').replace(/\D/g, '');
+  if(clean && !/^\d{8}$/.test(clean)) {
+    showNotif('⚠️', "N° d'OT invalide", "Le numéro d'OT doit comporter exactement 8 chiffres.");
+    c.ordre = '';
+    saveCart();
+    renderCartView();
+    return;
+  }
+  c.ordre = clean;
   saveCart();
 }
 
@@ -7443,10 +7460,10 @@ function copyCartForSap() {
   // Numéro d'ordre et prénom sont maintenant saisis par article directement
   // dans le panier (à côté du choix du bus) — on ne redemande plus rien ici,
   // on vérifie juste que chaque article a bien les deux avant de copier.
-  const incomplets = cart.filter(c => !c.ordre || !c.prenom);
+  const incomplets = cart.filter(c => !/^\d{8}$/.test((c.ordre||'').trim()) || !c.prenom);
   if(incomplets.length) {
     const noms = incomplets.map(c => { const a = DB.articles.find(x=>x.id===c.id); return a ? a.desc : c.id; });
-    alert(`${incomplets.length} article(s) n'ont pas de numéro d'ordre et/ou de prénom renseigné : ${noms.join(', ')}. Complète ces champs sous chaque article avant de copier pour SAP.`);
+    alert(`${incomplets.length} article(s) n'ont pas de numéro d'OT valide (exactement 8 chiffres) et/ou de prénom : ${noms.join(', ')}. Complète ces champs sous chaque article avant de copier pour SAP.`);
     return;
   }
 
