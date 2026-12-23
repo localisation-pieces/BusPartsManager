@@ -1205,6 +1205,7 @@
           </div>
           <div class="admin-section-body">
             <input type="text" id="users-search" placeholder="🔍 Chercher un agent par nom ou matricule..." oninput="renderAdmin(true)" style="width:100%;max-width:340px;margin-bottom:14px;padding:9px 12px;border:1.5px solid var(--border);border-radius:var(--radius);font-size:13px;background:var(--surface);box-sizing:border-box">
+            <button class="btn btn-outline btn-sm" style="margin-bottom:14px" onclick="exportAgentsCSV()">📥 Exporter les agents (CSV)</button>
             <div id="users-list"></div>
           </div>
         </div>
@@ -12124,6 +12125,31 @@ function getArticleMovements(articleId) {
   return (DB.stockMovements || [])
     .filter(m => m.articleId === articleId)
     .sort((a,b) => b.date - a.date);
+}
+
+// Export CSV des agents (matricule, nom, prénom, téléphone) — admin uniquement.
+function exportAgentsCSV() {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  const isUp = w => w === w.toUpperCase() && w !== w.toLowerCase();
+  const split = full => {
+    const t = String(full || '').trim().split(/\s+/).filter(Boolean);
+    const nom = [], pre = [];
+    t.forEach(w => (isUp(w) ? nom : pre).push(w));
+    if (!nom.length && pre.length > 1) nom.push(pre.pop());
+    return [nom.join(' '), pre.join(' ')];
+  };
+  const rows = (DB.users || [])
+    .filter(u => u.role !== 'admin' && u.statut !== 'inactif' && u.matricule)
+    .map(u => { const [n, p] = split(u.name); return [u.matricule, n, p, u.tel || '']; });
+  const esc = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const csv = '\uFEFFMatricule;Nom;Prénom;Téléphone\n' + rows.map(r => r.map(esc).join(';')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'agents-bpm.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showNotif('📥', 'Export agents', rows.length + ' agents exportés');
 }
 
 function showNotif(icon, title, msg) {
