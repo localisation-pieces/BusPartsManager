@@ -2168,7 +2168,7 @@
      contenu, pare-feu — le script principal ne démarre jamais, donc aucun
      message d'erreur ne pouvait s'afficher et l'écran « Connexion au
      serveur… » tournait sans fin. Ce petit script, indépendant, prévient
-     au bout de 15 secondes. -->
+     au bout de 25 secondes. -->
 <script>
   window.__bpmModuleLoaded = false;
   setTimeout(function() {
@@ -2182,21 +2182,41 @@
     if (txt) txt.style.display = 'none';
     err.style.display = 'block';
     if (msg) msg.textContent = "Les composants de connexion (Firebase, site www.gstatic.com) n'ont pas pu être chargés. Votre réseau, un pare-feu ou un bloqueur de contenu les bloque probablement. Essayez avec un autre réseau (4G/5G) ou un autre appareil, ou demandez à votre service informatique d'autoriser www.gstatic.com, firestore.googleapis.com et identitytoolkit.googleapis.com.";
-  }, 15000);
+  }, 25000);
 </script>
 
 <script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-  import {
+(async function () {
+  'use strict';
+  // Chargement des composants Firebase : d'abord depuis www.gstatic.com (comportement habituel).
+  // Seulement si cette adresse est bloquée ou trop lente (poste filtré), on charge la copie
+  // identique (Firebase 10.12.2) hébergée avec l'application : firebase-sdk.js.
+  async function loadFirebase() {
+    const G = "https://www.gstatic.com/firebasejs/10.12.2/";
+    try {
+      const all = Promise.all([import(G + "firebase-app.js"), import(G + "firebase-firestore.js"), import(G + "firebase-auth.js")]);
+      const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error("délai dépassé")), 8000));
+      const [a, f, u] = await Promise.race([all, timeout]);
+      return { a, f, u, source: "gstatic" };
+    } catch (e) {
+      console.warn("[BPM] www.gstatic.com injoignable, utilisation de la copie locale de Firebase.", e);
+      const m = await import("./firebase-sdk.js");
+      return { a: m, f: m, u: m, source: "local" };
+    }
+  }
+  const __fb = await loadFirebase();
+  const { initializeApp } = __fb.a;
+  const {
     getFirestore, initializeFirestore, doc, getDoc, getDocFromServer, setDoc, updateDoc, arrayUnion, onSnapshot, runTransaction, deleteDoc, serverTimestamp,
     collection, getDocs, writeBatch,
     enableIndexedDbPersistence, persistentLocalCache, persistentMultipleTabManager
-  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-  import {
+  } = __fb.f;
+  const {
     getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged,
     setPersistence, browserLocalPersistence, browserSessionPersistence,
     EmailAuthProvider, reauthenticateWithCredential, updatePassword, sendPasswordResetEmail
-  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  } = __fb.u;
+  window.__bpmFirebaseSource = __fb.source;
 
   window.__bpmModuleLoaded = true; // les imports Firebase ont réussi (voir garde-fou ci-dessus)
 
@@ -2956,6 +2976,7 @@
   };
 
   startAuthSync();
+})();
 </script>
 
 <script>
