@@ -3348,6 +3348,12 @@ window.applyRemoteArticles = function(articles) {
   applyingRemote = true;
   try {
     DB.articles = articles;
+    // Le catalogue vient d'arriver : on retire du panier (en mémoire seulement)
+    // les articles qui n'existent plus, ce qui n'était pas possible plus tôt.
+    if (currentUser && cart.length && catalogLoadedForCart()) {
+      const kept = cart.filter(c => DB.articles.some(x => x.id === c.id));
+      if (kept.length !== cart.length) { cart = kept; try { updateCartBadge(); } catch(e){} }
+    }
     if (fullDataLoaded) { try { localStorage.setItem('bpm_db', JSON.stringify(DB)); } catch(e){} }
     const modalOpen = document.querySelector('.modal.open, .modal-overlay.open');
     if (!modalOpen && document.getElementById('app').style.display !== 'none' && typeof currentView !== 'undefined' && currentView === 'catalog') {
@@ -3462,8 +3468,17 @@ function loadCart() {
     // Nettoyer les articles qui n'existent plus dans le catalogue (supprimés
     // entre-temps) — la notion de stock n'entre plus en compte, la
     // disponibilité réelle est vérifiée par le magasinier à la préparation.
-    cart = cart.filter(c => DB.articles.some(x => x.id === c.id));
+    // IMPORTANT : on ne retire les articles « disparus » du catalogue que si le
+    // catalogue est réellement chargé. Au démarrage (ou au retour sur un onglet
+    // rechargé par le navigateur), DB.articles peut encore être vide : filtrer à
+    // ce moment-là vidait tout le panier, puis le prochain ajout écrasait le vrai
+    // panier dans Firestore.
+    if(catalogLoadedForCart()) cart = cart.filter(c => DB.articles.some(x => x.id === c.id));
   } catch(e) { cart = []; }
+}
+
+function catalogLoadedForCart() {
+  return Array.isArray(DB.articles) && DB.articles.length > 0;
 }
 
 // Reflète en direct, sur cet appareil, un panier modifié depuis un autre
@@ -3476,7 +3491,7 @@ function syncCartFromRemote() {
   if(!remote) return;
   const remoteJSON = JSON.stringify(remote);
   if(remoteJSON === JSON.stringify(cart)) return;
-  cart = remote.filter(c => DB.articles.some(x => x.id === c.id));
+  cart = catalogLoadedForCart() ? remote.filter(c => DB.articles.some(x => x.id === c.id)) : remote.slice();
   updateCartBadge();
   if(document.getElementById('view-cart') && document.getElementById('view-cart').classList.contains('active')) {
     renderCartView();
